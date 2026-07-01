@@ -231,6 +231,9 @@ public final class WebSocketProvider: NetworkProvider {
         // establish the WebSocket connection
 
         let webSocketTask = URLSession.shared.webSocketTask(with: request)
+        // mod-ios: raise the default 1 MB frame limit so a large sync frame
+        // (e.g. a session with a long transcript) can't trip a 1009 close.
+        webSocketTask.maximumMessageSize = 16 * 1024 * 1024
         if config.logLevel.canTrace() {
             Logger.websocket.trace("WEBSOCKET: Activating websocket to \(url, privacy: .public)")
         }
@@ -484,7 +487,13 @@ public final class WebSocketProvider: NetworkProvider {
                         )
                 }
             }
-        } while tryToReconnect
+            // mod-ios: keep the receive loop alive while the socket is peered, even
+            // when reconnectOnError is false. Otherwise the loop (`repeat {...} while
+            // tryToReconnect`) runs its body exactly once and tears the connection
+            // down right after peering. reconnectOnError stays false so the library
+            // never replays a stale auth ticket; the embedder owns reconnect. On a
+            // real receive error `peered` goes false above, so the loop still exits.
+        } while tryToReconnect || (peered && !Task.isCancelled)
 
         self.peered = false
         webSocketTask?.cancel()
